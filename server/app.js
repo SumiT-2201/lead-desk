@@ -5,13 +5,20 @@ import { runDigest } from './lib/digest.js';
 
 const TEAMS = ['sales', 'accounts'];
 
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
 export function createApp({ db, mailer = createMailer(db), clock = () => new Date() } = {}) {
   const app = express();
   app.use(express.json());
 
-  // Counter for the dashboard. Reset when the day changes.
+  // Returns today's date string in IST (YYYY-MM-DD).
+  function todayIST() {
+    return new Date(clock().getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+  }
+
+  // Counter for the dashboard. Reset when the IST calendar day changes.
   let leadsToday = 0;
-  let counterDay = clock().toDateString();
+  let counterDay = todayIST();
 
   function currentUser(req) {
     const id = Number(req.get('x-user-id'));
@@ -40,18 +47,26 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
     }
     const leadTeam = TEAMS.includes(team) ? team : 'sales';
 
+    // If a submission_id was supplied and a lead with that id already exists,
+    // return the existing lead rather than inserting a duplicate.
+    if (submission_id) {
+      const existing = db.prepare('SELECT id FROM leads WHERE submission_id = ?').get(submission_id);
+      if (existing) return res.status(201).json({ id: Number(existing.id) });
+    }
+
+    // Insert the lead first so the email is only sent when the record is safely persisted.
+    const result = db
+      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
+
     await mailer.send({
       to: email,
       subject: 'Thanks for your enquiry',
       body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
     });
 
-    const result = db
-      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
-
-    if (clock().toDateString() !== counterDay) {
-      counterDay = clock().toDateString();
+    if (todayIST() !== counterDay) {
+      counterDay = todayIST();
       leadsToday = 0;
     }
     leadsToday += 1;
@@ -60,6 +75,10 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   });
 
   app.get('/api/stats', (req, res) => {
+    if (todayIST() !== counterDay) {
+      counterDay = todayIST();
+      leadsToday = 0;
+    }
     res.json({ leadsToday });
   });
 

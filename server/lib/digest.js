@@ -3,9 +3,11 @@ const SALES_HEAD = 'sales-head@leaddesk.example';
 
 // The daily summary covers "yesterday" in India (IST).
 export function digestWindow(now = new Date()) {
-  const ymd = new Date(now.getTime() - 24 * 60 * 60 * 1000 + IST_OFFSET_MS).toISOString().slice(0, 10);
-  // The server runs in the Mumbai region, so local midnight is IST midnight.
-  const start = new Date(`${ymd}T00:00:00`);
+  // Convert now to IST, then step back one calendar day to get yesterday's date in IST.
+  const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+  const ymd = new Date(istNow.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  // Both start and end are expressed in IST so the query covers exactly that calendar day.
+  const start = new Date(`${ymd}T00:00:00+05:30`);
   const end = new Date(`${ymd}T23:59:59.999+05:30`);
   return { ymd, start, end };
 }
